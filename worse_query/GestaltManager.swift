@@ -1091,7 +1091,26 @@ final class GestaltManager: ObservableObject {
         guard grantMGAccess() else {
             isLoading = false
             isValid = false
-            lastError = "Sandbox extension failed (code \(mgHandle)). Run App Group Diagnostics in the Sandbox tab."
+            let escapeHint: String
+            switch mgHandle {
+            case -1:
+                escapeHint = "No accessible App Group container found. Install WorkTweaks through a signer that keeps the App Groups entitlement (AltStore, SideStore, or a paid developer certificate). Run App Group Diagnostics in the Sandbox tab for details."
+            case -2:
+                escapeHint = "containermanagerd symbols missing — the escape is not supported on this OS build. Run App Group Diagnostics in the Sandbox tab."
+            case -3:
+                escapeHint = "containermanagerd query could not be created (code -3). Run App Group Diagnostics in the Sandbox tab."
+            case -4:
+                escapeHint = "Symlink could not be created in the App Group container (code -4). Run App Group Diagnostics in the Sandbox tab."
+            case -5:
+                escapeHint = "containermanagerd rejected the query (code -5). Try a different App Group in the Sandbox tab, or run App Group Diagnostics."
+            case -6:
+                escapeHint = "Kernel refused to issue a sandbox extension token (code -6). The App Group may not match your signing certificate. Run App Group Diagnostics in the Sandbox tab."
+            case -255:
+                escapeHint = "Target path does not exist (code -255). Run App Group Diagnostics in the Sandbox tab."
+            default:
+                escapeHint = "Sandbox extension failed (code \(mgHandle)). Run App Group Diagnostics in the Sandbox tab."
+            }
+            lastError = escapeHint
             refreshSnapshots()
             return
         }

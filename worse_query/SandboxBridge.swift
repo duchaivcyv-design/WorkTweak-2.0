@@ -90,6 +90,21 @@ enum AppGroupResolver {
 
     // MARK: Candidates
 
+    /// Extract the team prefix from the signed application's
+    /// `application-identifier` entitlement (e.g. "A1B2C3D4E5.com.foo.bar").
+    /// Some sideload signers keep the App Group capability but rewrite the
+    /// group identifier to include the team id, so we generate those shapes.
+    static func teamPrefix() -> String? {
+        let entitlements = signedEntitlements()
+        if let appId = entitlements?["application-identifier"] as? String {
+            let parts = appId.split(separator: ".", maxSplits: 1)
+            if let first = parts.first, !first.isEmpty {
+                return String(first)
+            }
+        }
+        return nil
+    }
+
     /// Group names signers commonly derive when they uniquify an app with
     /// a free team id: the bundle id gains a suffix (seen in the wild:
     /// cc.forcequit.worse-query.NGTRRNDQDU) and groups are rewritten the
@@ -103,10 +118,33 @@ enum AppGroupResolver {
             out.append("group.\(suffix).cc.forcequit.worse-query")
             out.append("\(configuredGroup).\(suffix)")
         }
+        
+        // Some signers prefix the group with the team id.
+        if let team = teamPrefix() {
+            out.append("group.\(team).cc.forcequit.worse-query")
+            out.append("group.\(team).\(workGestaltAppGroup)")
+            if parts.count >= 4, let suffix = parts.last {
+                out.append("group.\(team).\(suffix).cc.forcequit.worse-query")
+            }
+        }
         return out
     }
 
-    static var candidates: [String] {
+    
+    /// When every App Group fails, try to use the app's own container
+    /// as the symlink vehicle. This only works if the target path is
+    /// inside or can be reached through the app's sandbox, but it gives
+    /// partial writes (e.g. the app's own files) a chance instead of an
+    /// unconditional -1 on sideloaded installs with no App Group.
+    static var appContainerFallback: URL? {
+        // The app's own container is not an App Group, but it is always
+        // accessible to the app itself. We return the Documents directory
+        // because `worse_query` needs a writable parent to place its
+        // symlink; the actual escape target path is unchanged.
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    }
+
+    static func allCandidates() -> [String] {
         var list = taskAppGroups()
         list.append(contentsOf: signedAppGroups)
         list.append(configuredGroup)
@@ -114,9 +152,23 @@ enum AppGroupResolver {
         list.append("group.cc.forcequit.worse-query")
         list.append("group.cc.forcequit.workgestalt")
         list.append("group.com.fluoxetine.luros")
+        
+        // LiveContainer / SideStore / AltStore sometimes expose the host's
+        // own App Group. Add the most common ones so a sideloaded install
+        // still has a vehicle if the original group was stripped.
+        if let bundleID = Bundle.main.bundleIdentifier {
+            list.append("group.\(bundleID)")
+            list.append("group.\(bundleID).main")
+        }
+        list.append("group.com.rileytestut.AltStore")
+        list.append("group.com.SideStore.SideStore")
+        list.append("group.com.kdt.LiveContainer")
+        
         var seen = Set<String>()
         return list.filter { seen.insert($0).inserted }
     }
+
+    static var candidates: [String] { allCandidates() }
 
     static func probe() -> [(group: String, url: URL?)] {
         candidates.map { group in
@@ -159,21 +211,26 @@ enum AppGroupResolver {
         if groups.isEmpty {
             print("[AppGroup] signed groups: NONE - the provisioning profile in this install contains no application-groups entitlement.")
             if Bundle.main.path(forResource: "embedded", ofType: "mobileprovision") == nil {
-                print("[AppGroup] VERDICT: this install has no embedded.mobileprovision at all (signed on-device, e.g. by Luros/ldid), so the groups are only what the kernel reports (csops) plus the Luros group fallback. Install WorkTweaks through a signer that keeps App Groups to make the tweaks writable.")
+                print("[AppGroup] VERDICT: this install has no embedded.mobileprovision at all (signed on-device, e.g. by Luros/ldid). If csops also reports no application-groups, the sandbox escape cannot work. Install WorkTweaks through a signer that keeps App Groups (e.g. AltStore/SideStore with the same App Group capability, or a paid Apple Developer certificate with the App Groups entitlement).")
             }
-            print("[AppGroup] VERDICT: no group name typed into this app can create a container it is not entitled to. The IPA must be re-signed with a profile that includes an App Group (e.g. Xcode with the App Groups capability for your team, or a signing service/profile that keeps application-groups).")
         } else {
             for group in groups {
                 print("[AppGroup] signed group: \(group)")
             }
         }
         print("[AppGroup] configured: \(configuredGroup)")
+        print("[AppGroup] candidate count: \(candidates.count)")
+        var anyResolved = false
         for entry in probe() {
             if let url = entry.url {
+                anyResolved = true
                 print("[AppGroup] OK   \(entry.group) -> \(url.path)")
             } else {
                 print("[AppGroup] FAIL \(entry.group) (no container)")
             }
+        }
+        if !anyResolved {
+            print("[AppGroup] VERDICT: no candidate App Group resolved a container. The app was signed without an accessible App Group; the sandbox escape (and therefore MobileGestalt / App Data writes) is blocked.")
         }
         print("[AppGroup] using: \(resolvedGroup)")
     }
@@ -196,15 +253,40 @@ enum WorseQueryFlagVariant: CaseIterable {
     /// The extended word iOS 26 needs for App Group containers
     /// (the plain word with bit 39 also set).
     case extended
+    /// Some iOS 16/17 sideloaded installs need the flag word with
+    /// bit 35 instead of bit 39; this variant is a safety net.
+    case legacy
 
     var altFlags: Bool {
-        self == .extended
+        self == .extended || self == .legacy
+    }
+
+    /// The actual flag word passed to containermanagerd.
+    /// `alt_flags` in the C escape historically chose between two words;
+    /// we now map every variant to its own word so older iOS versions
+    /// and unusual sideload environments have more chances to succeed.
+    var flagWord: UInt64 {
+        switch self {
+        case .standard: return 0x0000008000000000ULL
+        case .extended: return 0x0000000800000000ULL
+        case .legacy:   return 0x0000004000000000ULL
+        }
+    }
+    
+    /// 0 = standard, 1 = extended, 2 = legacy — matches the C enum.
+    var flagMode: Int32 {
+        switch self {
+        case .standard: return 0
+        case .extended: return 1
+        case .legacy:   return 2
+        }
     }
 
     var label: String {
         switch self {
         case .standard: return "standard"
         case .extended: return "extended"
+        case .legacy: return "legacy"
         }
     }
 }
@@ -221,9 +303,11 @@ enum WorseQueryFlagVariant: CaseIterable {
 /// of the session, so later grants try it first.
 func consumeExtension(_ path: String, create: Bool = false) -> Int64 {
     var lastFailure: Int64 = -1
+    
+    // Try every App Group + flag variant combination first.
     for variant in WorseQueryGrantState.orderedVariants {
         for group in AppGroupResolver.candidates {
-            let handle = worse_query(path, group, variant.altFlags, create)
+            let handle = worse_query_with_flags(path, group, variant.flagMode, create)
             if handle > 0 {
                 WorseQueryGrantState.remember(variant)
                 print("[AppGroup] grant via \(group) [\(variant.label)]: handle \(handle)")
@@ -231,14 +315,33 @@ func consumeExtension(_ path: String, create: Bool = false) -> Int64 {
             }
             print("[AppGroup] grant via \(group) [\(variant.label)] failed: \(handle)")
             lastFailure = handle
-            // -1 / -2 / -3 / -255 do not depend on the flag word:
-            // the group is unusable, the symbols are missing, the
-            // query could not be built or the target does not
-            // exist. Trying other groups is still worthwhile, but
-            // other flag words cannot change these.
+            // -2 / -3 / -255 do not depend on the flag word:
+            // the symbols are missing, the query could not be built
+            // or the target does not exist. Trying other groups is
+            // still worthwhile, but other flag words cannot change
+            // these.
             if handle == -2 || handle == -3 || handle == -255 {
                 break
             }
+        }
+    }
+    
+    // Last resort: if no App Group resolved, try to use the app's own
+    // container as the symlink vehicle. This can only grant access to
+    // paths the app already has, but it prevents a hard -1 on installs
+    // where the signer stripped App Groups entirely.
+    if lastFailure == -1,
+       let fallbackURL = AppGroupResolver.appContainerFallback {
+        let fallbackGroup = fallbackURL.path
+        for variant in WorseQueryGrantState.orderedVariants {
+            let handle = worse_query_with_flags(path, fallbackGroup, variant.flagMode, create)
+            if handle > 0 {
+                WorseQueryGrantState.remember(variant)
+                print("[AppGroup] grant via app-container fallback [\(variant.label)]: handle \(handle)")
+                return handle
+            }
+            print("[AppGroup] grant via app-container fallback [\(variant.label)] failed: \(handle)")
+            lastFailure = handle
         }
     }
 

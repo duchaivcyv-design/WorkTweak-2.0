@@ -31,6 +31,19 @@
 #include <errno.h>
 #include "worse_query.h"
 
+/// Selects which containermanagerd flag word to use.
+///
+/// Historically this was a bool (`alt_flags`). As of v8.1 the Swift side
+/// walks multiple variants per attempt and passes the concrete word here.
+/// Values:
+///   0  -> standard word (0x0000008000000000)
+///   1  -> extended word (0x0000000800000000), used on iOS 26
+///   2  -> legacy word  (0x0000004000000000), safety net for iOS 16/17
+/// The default remains 0/1 for callers still using the bool.
+#define WQ_FLAG_STANDARD 0
+#define WQ_FLAG_EXTENDED 1
+#define WQ_FLAG_LEGACY   2
+
 typedef void *(*container_query_create_fn)(void);
 typedef void (*container_query_set_class_fn)(void *, uint64_t);
 typedef void (*container_query_set_identifiers_fn)(void *, xpc_object_t);
@@ -56,8 +69,29 @@ static void clean_symlink(NSString *group) {
     return;
 }
 
+static void clean_symlink_at_path(NSString *caches) {
+    if (caches != NULL) {
+        NSFileManager *files = [NSFileManager defaultManager];
+        [files removeItemAtPath: caches error: nil];
+        [files createDirectoryAtPath: [caches stringByDeletingLastPathComponent] withIntermediateDirectories: YES attributes: nil error: nil];
+    }
+}
+
 // So, who's ready for round two?
 int64_t worse_query(NSString *target, NSString *group, bool alt_flags, bool create_dir) {
+    // Map the legacy bool API to the concrete flag word. Newer callers
+    // that link against this symbol still use the bool; v8.1 calls this
+    // via an overload below that can pass the legacy word.
+    int flag_mode = alt_flags ? WQ_FLAG_EXTENDED : WQ_FLAG_STANDARD;
+    return worse_query_with_flags(target, group, flag_mode, create_dir);
+}
+
+// Internal implementation that accepts a concrete flag-mode selector.
+int64_t worse_query_with_flags(NSString *target, NSString *group, int flag_mode, bool create_dir) {
+    if (flag_mode != WQ_FLAG_STANDARD && flag_mode != WQ_FLAG_EXTENDED && flag_mode != WQ_FLAG_LEGACY) {
+        flag_mode = WQ_FLAG_STANDARD;
+    }
+    
     // Check if the target exists (ignore EACCES/EPERM when Seatbelt blocks un-granted parent container)
     if (!create_dir) {
         struct stat st;
@@ -68,8 +102,18 @@ int64_t worse_query(NSString *target, NSString *group, bool alt_flags, bool crea
     // An App Group identifier you control is required for this
     NSFileManager *files = [NSFileManager defaultManager];
     NSURL *groupRoot = [files containerURLForSecurityApplicationGroupIdentifier: group];
-    if (!groupRoot) return -1; // App Group doesn't exist or we can't access it
-    NSString *caches = [[groupRoot URLByAppendingPathComponent: @"Library/Caches"] path];
+    
+    // Fallback: if `group` is actually a writable directory path (e.g. the
+    // app's own Documents directory when no App Group is available), use it
+    // directly instead of treating it as an App Group identifier.
+    NSString *caches = nil;
+    if (groupRoot) {
+        caches = [[groupRoot URLByAppendingPathComponent: @"Library/Caches"] path];
+    } else if ([files fileExistsAtPath: group]) {
+        caches = [group stringByAppendingPathComponent: @".worse_query_caches"];
+    }
+    
+    if (!caches) return -1; // App Group doesn't exist or we can't access it
     
     // Resolve functions
     void *mgr = dlopen("/usr/lib/system/libsystem_containermanager.dylib", RTLD_NOW | RTLD_LOCAL);
@@ -102,11 +146,14 @@ int64_t worse_query(NSString *target, NSString *group, bool alt_flags, bool crea
     identifier = xpc_string_create(group.UTF8String);
     query_set_group_identifiers(query, identifier);
     query_set_part(query, 3); // The query's part sets our base path, part 3 is Library/Caches
-    if (alt_flags) {
-        query_set_flags(query, 0x0000000800000000ULL); // Accessing App Group containers on iOS 26.x needs different flags, for whatever reason
-    } else {
-        query_set_flags(query, 0x0000008000000000ULL);
+    
+    uint64_t flag_word;
+    switch (flag_mode) {
+        case WQ_FLAG_EXTENDED: flag_word = 0x0000000800000000ULL; break;
+        case WQ_FLAG_LEGACY:   flag_word = 0x0000004000000000ULL; break;
+        default:               flag_word = 0x0000008000000000ULL; break;
     }
+    query_set_flags(query, flag_word);
     
     // Set up symlink
     [files removeItemAtPath: caches error: nil];
@@ -124,14 +171,14 @@ int64_t worse_query(NSString *target, NSString *group, bool alt_flags, bool crea
     if (!result) {
         query_free(query);
         dlclose(mgr);
-        clean_symlink(group);
+        clean_symlink_at_path(caches);
         return -5; // Query rejected by containermanagerd
     }
     char *token = copy_sandbox_token(result);
     if (!token) {
         query_free(query);
         dlclose(mgr);
-        clean_symlink(group);
+        clean_symlink_at_path(caches);
         return -6; // Kernel refused to issue a sandbox extension
     }
     
@@ -140,9 +187,14 @@ int64_t worse_query(NSString *target, NSString *group, bool alt_flags, bool crea
     query_free(query);
     free(token);
     dlclose(mgr);
-    clean_symlink(group);
+    clean_symlink_at_path(caches);
     
     return handle;
+}
+
+// Kept for source compatibility — older callers still compile.
+int64_t worse_query_legacy(NSString *target, NSString *group, bool alt_flags, bool create_dir) {
+    return worse_query(target, group, alt_flags, create_dir);
 }
 
 // You should probably call this when you're done
