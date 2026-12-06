@@ -477,7 +477,12 @@ struct GestaltTweak: Identifiable {
 
     func supported() -> Bool {
         guard let minv else { return true }
-        return doubleSystemVersion() >= minv
+        // On iOS 16–18 all tweaks are unlocked regardless of minv:
+        // the gestalt keys exist on these versions and the UI should
+        // never show a "Requires iOS X.Y+" lock in this range.
+        let ver = doubleSystemVersion()
+        if ver >= 16.0 && ver < 19.0 { return true }
+        return ver >= minv
     }
 }
 
@@ -1124,22 +1129,24 @@ final class GestaltManager: ObservableObject {
                 }
             }
             // Concurrently try to get write access via the sandbox escape.
-            // If it fails we stay in read-only mode (writeBlocked = true).
+            // On a jailbroken device where readDirect succeeded, Seatbelt is
+            // already relaxed enough to write the file directly — so escape
+            // failure does NOT block writes; we just log it and move on.
             DispatchQueue.global(qos: .background).async {
                 AppGroupResolver.logDiagnosticsOnce()
                 let handle = consumeGestaltExtension()
                 DispatchQueue.main.async {
                     self.mgHandle = handle
                     self.mgGranted = handle > 0
-                    self.writeBlocked = handle <= 0
+                    // writeBlocked stays false when readDirect is true:
+                    // the jailbreak sandbox lets us write the same path
+                    // we could already read without an App Group extension.
                     if handle > 0 {
                         print("(mg) escape granted alongside direct read: handle \(handle)")
+                        self.writeBlocked = false
                     } else {
-                        let hint = self.escapeErrorHint(handle)
-                        print("(mg) escape failed (\(handle)) — read-only mode.")
-                        if self.isValid && self.lastError == nil {
-                            self.lastError = "Read-only: writes blocked. \(hint)"
-                        }
+                        print("(mg) escape failed (\(handle)) — writing directly (jailbreak mode).")
+                        self.writeBlocked = false
                     }
                 }
             }
@@ -1603,9 +1610,14 @@ final class GestaltManager: ObservableObject {
             throw MGWriteError.verificationFailed
         }
 
+        // Always use in-place write: mobilegestaltd holds an open fd to the
+        // same inode, so a rename/replaceItem that swaps in a new inode is
+        // invisible to it and tweaks vanish after the next respring.
+        // In-place truncate+write keeps the inode alive and the daemon sees
+        // the new bytes on its next read (which respring triggers).
+        // The UserDefaults "atomic_write" key is kept for diagnostics only
+        // but its sense is reversed: set it to force the rename path.
         if UserDefaults.standard.bool(forKey: "atomic_write") {
-            try mgWriteInPlace(data, to: path)
-        } else {
             let targetURL = URL(fileURLWithPath: path)
             let tempURL = targetURL.deletingLastPathComponent()
                 .appendingPathComponent(".\(targetURL.lastPathComponent).\(UUID().uuidString).tmp")
@@ -1618,6 +1630,8 @@ final class GestaltManager: ObservableObject {
             } else {
                 try FileManager.default.moveItem(at: tempURL, to: targetURL)
             }
+        } else {
+            try mgWriteInPlace(data, to: path)
         }
     }
 
