@@ -380,7 +380,7 @@ struct SandboxView: View {
                             CacheCleanerView()
                         }
                         Divider().padding(.leading, 14)
-                        utilityRow("Splash Ad Cache Lock", systemImage: "megaphone.slash") {
+                        utilityRow("Splash Ad Cache Lock", systemImage: "bell.slash") {
                             AdCacheBlockerView()
                         }
                     }

@@ -985,6 +985,10 @@ final class GestaltManager: ObservableObject {
 
     private var mgHandle: Int64 = -255
     private var hasLoaded = false
+    /// True when toggles or Extra edits are staged but not yet written to disk.
+    /// load() skips reloadFromDisk() while dirty so the user's in-flight changes
+    /// survive tab switches; reloadFromDisk() clears this after syncing from disk.
+    private var isDirty = false
 
     // MARK: Subtype tables (mond: selected_st_value / st_to_sel)
 
@@ -1096,6 +1100,9 @@ final class GestaltManager: ObservableObject {
 
     func load() {
         if hasLoaded {
+            // Skip reloading from disk when the user has staged changes:
+            // a tab switch must not wipe toggles that haven't been applied yet.
+            guard !isDirty else { return }
             reloadFromDisk()
             refreshSnapshots()
             return
@@ -1311,6 +1318,7 @@ final class GestaltManager: ObservableObject {
         dictNow = dict
         deriveArtworkState(from: dict)
         clearExtraEditTracking()
+        isDirty = false
         dictVersion += 1
     }
 
@@ -1381,6 +1389,7 @@ final class GestaltManager: ObservableObject {
                 } else {
                     tweak.writeOff(self.dictNow)
                 }
+                self.isDirty = true
                 self.dictVersion += 1
                 SoundEffects.playTap()
             }
@@ -1399,6 +1408,7 @@ final class GestaltManager: ObservableObject {
         guard let extra = cacheExtra else { return }
         noteExtraEditBaseline(forKey: key)
         extra[key] = value
+        isDirty = true
         dictVersion += 1
         print("(extra) set \(key) = \(PlistValue.describe(value))")
     }
@@ -1407,6 +1417,7 @@ final class GestaltManager: ObservableObject {
         guard let extra = cacheExtra else { return }
         noteExtraEditBaseline(forKey: key)
         extra.removeObject(forKey: key)
+        isDirty = true
         dictVersion += 1
         print("(extra) removed \(key)")
     }
@@ -1488,15 +1499,25 @@ final class GestaltManager: ObservableObject {
             }
 
             // mond: device artwork (subtype + optional custom device name)
-            let artwork = extra["oPeik/9e8lQWMszEjbPzng"] as? NSMutableDictionary ?? NSMutableDictionary()
-            extra["oPeik/9e8lQWMszEjbPzng"] = artwork
-            artwork["ArtworkDeviceSubType"] = selectedSTValue
-            // Remember the picked tag: several tags share one
-            // value, so only the tag remembers which one the
-            // user actually chose.
-            UserDefaults.standard.set(selectedST, forKey: Self.lastSubtypeTagKey)
-            if enableDeviceName {
-                artwork["ArtworkDeviceProductDescription"] = deviceName
+            // Only write artwork fields when the user has actually picked a
+            // non-original subtype or explicitly enabled a custom device name.
+            // Writing ArtworkDeviceSubType = 0 unconditionally used to
+            // overwrite an already-applied non-zero subtype back to zero every
+            // time Apply was tapped for a toggle-only change (cross-contamination
+            // between the Tweaks and Device Artwork sections).
+            let targetSTV = selectedSTValue
+            let artworkChanged = selectedST != "og" || enableDeviceName
+            if artworkChanged {
+                let artwork = extra["oPeik/9e8lQWMszEjbPzng"] as? NSMutableDictionary ?? NSMutableDictionary()
+                extra["oPeik/9e8lQWMszEjbPzng"] = artwork
+                artwork["ArtworkDeviceSubType"] = targetSTV
+                // Remember the picked tag: several tags share one
+                // value, so only the tag remembers which one the
+                // user actually chose.
+                UserDefaults.standard.set(selectedST, forKey: Self.lastSubtypeTagKey)
+                if enableDeviceName {
+                    artwork["ArtworkDeviceProductDescription"] = deviceName
+                }
             }
 
             // Custom Region Model: the typed sales suffix
@@ -1633,6 +1654,48 @@ final class GestaltManager: ObservableObject {
         } else {
             try mgWriteInPlace(data, to: path)
         }
+
+        // Signal mobilegestaltd so it drops its in-memory cache and
+        // re-reads from the inode we just wrote before the next respring.
+        // Without this the daemon may serve stale values from memory,
+        // resetting all tweaks as soon as SpringBoard restarts.
+        signalMobilegestaltd()
+    }
+
+    /// Send SIGTERM to mobilegestaltd so it drops its in-memory MobileGestalt
+    /// cache and reloads from the file we just wrote before SpringBoard restarts.
+    /// Uses sysctl(KERN_PROC_ALL) which needs no entitlements on iOS.
+    /// A failure is non-fatal: the write succeeded, but the daemon may serve
+    /// stale values until the next cold boot.
+    private func signalMobilegestaltd() {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
+        var size = 0
+        guard sysctl(&mib, 4, nil, &size, nil, 0) == 0, size > 0 else {
+            print("(mg) signalMobilegestaltd: sysctl size query failed")
+            return
+        }
+        let count = size / MemoryLayout<kinfo_proc>.stride
+        var procs = [kinfo_proc](repeating: kinfo_proc(), count: count + 4)
+        var actualSize = procs.count * MemoryLayout<kinfo_proc>.stride
+        guard sysctl(&mib, 4, &procs, &actualSize, nil, 0) == 0 else {
+            print("(mg) signalMobilegestaltd: sysctl fill failed")
+            return
+        }
+        let actualCount = actualSize / MemoryLayout<kinfo_proc>.stride
+        for i in 0..<actualCount {
+            let pid = procs[i].kp_proc.p_pid
+            guard pid > 0 else { continue }
+            let name = withUnsafeBytes(of: procs[i].kp_proc.p_comm) { rawBuf -> String in
+                let ptr = rawBuf.baseAddress!.assumingMemoryBound(to: CChar.self)
+                return String(cString: ptr)
+            }
+            if name == "mobilegestaltd" {
+                let ret = kill(pid, SIGTERM)
+                print("(mg) signalMobilegestaltd: sent SIGTERM to pid \(pid) → \(ret == 0 ? "ok" : "err \(errno)")")
+                return
+            }
+        }
+        print("(mg) signalMobilegestaltd: mobilegestaltd not found (may not be running on this iOS version)")
     }
 
     private func mgWriteInPlace(_ data: Data, to path: String) throws {

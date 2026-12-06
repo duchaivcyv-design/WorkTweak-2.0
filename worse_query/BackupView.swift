@@ -104,7 +104,7 @@ struct BackupView: View {
                             showPhotoBackup = true
                         } label: {
                             HStack {
-                                Image(systemName: "photo.badge.plus")
+                                Image(systemName: "photo.on.rectangle.angled")
                                     .foregroundStyle(.secondary)
                                 Text(wtLang.tr("Backup Your Photos & Videos Here!"))
                                     .frame(maxWidth: .infinity, alignment: .leading)
