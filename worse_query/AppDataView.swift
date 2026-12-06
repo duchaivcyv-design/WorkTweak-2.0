@@ -455,13 +455,20 @@ struct AppDataDirectoryView: View {
             }
             Button(wtLang.tr("Cancel"), role: .cancel) { }
         }
-        .navigationDestination(item: $newFilePath) { filePath in
-            AppDataFileView(
-                manager: manager,
-                path: filePath,
-                name: (filePath as NSString).lastPathComponent,
-                isNew: true
-            )
+        // `navigationDestination(item:)` is iOS 17 only; the `isPresented`
+        // form works on iOS 16 as well.
+        .navigationDestination(isPresented: Binding(
+            get: { newFilePath != nil },
+            set: { if !$0 { newFilePath = nil } }
+        )) {
+            if let filePath = newFilePath {
+                AppDataFileView(
+                    manager: manager,
+                    path: filePath,
+                    name: (filePath as NSString).lastPathComponent,
+                    isNew: true
+                )
+            }
         }
         .onAppear {
             if manager.enterContainer(container) {

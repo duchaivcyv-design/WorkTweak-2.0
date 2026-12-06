@@ -1165,7 +1165,7 @@ final class GestaltManager: ObservableObject {
                     self.dictNow = loaded
                     self.ogST = ogSubtype ?? 0
                     self.selectedST = newSelected
-                    self.deviceName = newDeviceName
+                    self.deviceName = newDeviceName ?? ogDeviceName ?? ""
                     self.enableDeviceName = newDeviceName != ogDeviceName
                     self.customRegionSuffix = newRegionSuffix
                     self.enableCustomRegion = !newRegionSuffix.isEmpty && newRegionSuffix != ogRegionSuffix

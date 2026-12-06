@@ -51,13 +51,17 @@ struct AllDataChangedView: View {
                                 Text(entry.detail)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                // `.foregroundStyle` on a Text only exists
+                                // from iOS 17; `.foregroundColor` draws the
+                                // same tertiary grey and keeps iOS 16
+                                // building.
                                 Text(entry.date, style: .date)
                                     .font(.caption)
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundColor(.secondary.opacity(0.7))
                                 + Text(" ")
                                 + Text(entry.date, style: .time)
                                     .font(.caption)
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundColor(.secondary.opacity(0.7))
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)

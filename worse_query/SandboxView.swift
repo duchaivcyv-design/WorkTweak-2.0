@@ -177,7 +177,10 @@ struct SandboxView: View {
                                     .font(.title3.weight(.semibold))
                                 + Text(" v\(appVersion)")
                                     .font(.caption)
-                                    .foregroundStyle(lang.theme.accent)
+                                    // `.foregroundStyle` on a Text needs
+                                    // iOS 17; `.foregroundColor` keeps the
+                                    // iOS 16 target building.
+                                    .foregroundColor(lang.theme.accent)
                                 Text(lang.language.versionLabel)
                                     // Wraps to two lines at large
                                     // Dynamic Type sizes instead
