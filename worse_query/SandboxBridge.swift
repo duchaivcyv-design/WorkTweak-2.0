@@ -267,9 +267,9 @@ enum WorseQueryFlagVariant: CaseIterable {
     /// and unusual sideload environments have more chances to succeed.
     var flagWord: UInt64 {
         switch self {
-        case .standard: return 0x0000008000000000ULL
-        case .extended: return 0x0000000800000000ULL
-        case .legacy:   return 0x0000004000000000ULL
+        case .standard: return 0x0000008000000000
+        case .extended: return 0x0000000800000000
+        case .legacy:   return 0x0000004000000000
         }
     }
     
