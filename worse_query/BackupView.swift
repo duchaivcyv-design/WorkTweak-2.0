@@ -53,7 +53,7 @@ struct BackupView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(!manager.isValid)
+                    .disabled(!manager.isValid || manager.writeBlocked)
                 }
                 .wtCardCornerFriends(variant: 0)
 
@@ -251,7 +251,7 @@ struct BackupDetailView: View {
                         .padding(.vertical, 11)
                         .contentShape(Rectangle())
                 }
-                .disabled(!manager.isValid)
+                .disabled(!manager.isValid || manager.writeBlocked)
             }
 
             WTSectionCard(header: wtLang.tr("By Tweak"), headerIcon: "slider.horizontal.3") {
@@ -275,7 +275,7 @@ struct BackupDetailView: View {
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
-                            .disabled(!manager.isValid)
+                            .disabled(!manager.isValid || manager.writeBlocked)
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
@@ -310,7 +310,7 @@ struct BackupDetailView: View {
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
-                            .disabled(!manager.isValid)
+                            .disabled(!manager.isValid || manager.writeBlocked)
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)

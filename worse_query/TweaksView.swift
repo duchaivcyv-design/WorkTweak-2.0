@@ -730,22 +730,28 @@ struct TweaksView: View {
 
     private var statusIcon: String {
         if manager.isEmpty { return "exclamationmark.triangle.fill" }
+        if manager.isValid && manager.writeBlocked { return "lock.fill" }
         if manager.isValid { return "checkmark.seal.fill" }
         return "exclamationmark.triangle.fill"
     }
 
     private var statusColor: Color {
-        manager.isValid && !manager.isEmpty ? .green : .orange
+        if manager.isValid && manager.writeBlocked { return .orange }
+        return manager.isValid && !manager.isEmpty ? .green : .orange
     }
 
     private var statusTitle: String {
         if manager.isEmpty { return wtLang.tr("MobileGestalt is empty") }
+        if manager.isValid && manager.writeBlocked { return wtLang.tr("Read-only mode") }
         if manager.isValid { return wtLang.tr("MobileGestalt loaded") }
         if manager.mgGranted == false { return wtLang.tr("Sandbox access denied") }
         return wtLang.tr("Not loaded")
     }
 
     private var statusSubtitle: String {
+        if manager.isValid && manager.writeBlocked {
+            return wtLang.tr("Loaded (read-only). Install with AltStore or SideStore to enable Apply/Revert.")
+        }
         if let error = manager.lastError { return error }
         if manager.isValid { return wtLang.tr("Sandbox extension is ready (directory grant held).") }
         return wtLang.tr("Granting sandbox access…")
@@ -1080,7 +1086,14 @@ struct TweaksView: View {
                 manager.apply()
                 console.output += "\n(mg) Apply finished — see the Log for the write result.\n"
             }
-            .disabled(!manager.isValid)
+            .disabled(!manager.isValid || manager.writeBlocked)
+
+            if manager.writeBlocked && manager.isValid {
+                Label(wtLang.tr("Read-only: install with AltStore/SideStore to enable writes."), systemImage: "lock.fill")
+                    .font(.caption)
+                    .foregroundColor(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             actionCardButton(title: wtLang.tr("Respring"), systemImage: "arrow.counterclockwise") {
                 RespringCenter.shared.trigger()
@@ -1089,7 +1102,7 @@ struct TweaksView: View {
             actionCardButton(title: wtLang.tr("Revert Tweaks"), systemImage: "arrow.uturn.backward", destructive: true) {
                 showRevertConfirm = true
             }
-            .disabled(!manager.isValid)
+            .disabled(!manager.isValid || manager.writeBlocked)
 
             Text(wtLang.tr("WARNING: These tweaks can break features on your device or softbrick it if misused. After Apply you choose Respring or Restart; Revert and Backup restores require a full device restart."))
                 .font(.caption).foregroundStyle(.secondary)

@@ -154,7 +154,7 @@ struct CacheExtraView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { showAdd = true } label: { Image(systemName: "plus") }
-                        .disabled(!manager.isValid)
+                        .disabled(!manager.isValid || manager.writeBlocked)
                 }
             }
             .sheet(isPresented: $showAdd) {

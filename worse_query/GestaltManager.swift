@@ -897,6 +897,7 @@ enum MGWriteError: Error, LocalizedError {
     case verificationFailed
     case invalidPlist
     case grantFailed(Int64)
+    case writeBlocked
 
     var errorDescription: String? {
         switch self {
@@ -908,6 +909,7 @@ enum MGWriteError: Error, LocalizedError {
         case .verificationFailed: return "MobileGestalt.plist could not be read back for verification — nothing was written."
         case .invalidPlist: return "MobileGestalt.plist is invalid or missing CacheExtra."
         case .grantFailed(let code): return "Sandbox extension failed (code \(code))."
+        case .writeBlocked: return "Writes are blocked: the sandbox escape did not succeed. Install WorkTweaks with an App Groups-capable signer (AltStore, SideStore, or a paid developer certificate)."
         }
     }
 }
@@ -939,6 +941,14 @@ final class GestaltManager: ObservableObject {
     @Published var mgGranted: Bool? = nil
     @Published var grantingMG = false
     @Published var lastError: String?
+    /// True when MobileGestalt was read directly from disk without needing
+    /// a sandbox escape (possible on a jailbroken device where Seatbelt is
+    /// relaxed). Writes are still blocked when writeBlocked is true.
+    @Published var readDirect = false
+    /// True when the sandbox escape failed and writes are unavailable.
+    /// Reads and the full tweaks UI still work; Apply and Revert are
+    /// disabled with an explanatory message.
+    @Published var writeBlocked = false
     /// Transient user-facing notice (replaces mond's Alertinator pop-ups).
     @Published var notice: String?
 
@@ -1088,118 +1098,86 @@ final class GestaltManager: ObservableObject {
         guard !isLoading else { return }
         isLoading = true
 
-        guard grantMGAccess() else {
+        // --- Step 1: Try to read MobileGestalt directly from disk.
+        // On a jailbroken device Seatbelt is relaxed enough to open the
+        // system cache file without a sandbox extension. This lets the
+        // whole tweaks UI work even when the app was signed without an
+        // App Group entitlement (which blocks the escape on every iOS).
+        // The escape is still attempted afterwards for write access.
+        let gestaltURL = URL(fileURLWithPath: MGPaths.gestalt)
+        let canReadDirect = FileManager.default.isReadableFile(atPath: MGPaths.gestalt)
+
+        if canReadDirect {
+            // Parse the plist immediately from the global queue.
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try self.loadFromURL(gestaltURL)
+                    DispatchQueue.main.async { self.readDirect = true }
+                } catch {
+                    DispatchQueue.main.async {
+                        self.isValid = false
+                        self.isLoading = false
+                        self.lastError = "Failed to load MobileGestalt: \(error.localizedDescription)"
+                        self.refreshSnapshots()
+                    }
+                    return
+                }
+            }
+            // Concurrently try to get write access via the sandbox escape.
+            // If it fails we stay in read-only mode (writeBlocked = true).
+            DispatchQueue.global(qos: .background).async {
+                AppGroupResolver.logDiagnosticsOnce()
+                let handle = consumeGestaltExtension()
+                DispatchQueue.main.async {
+                    self.mgHandle = handle
+                    self.mgGranted = handle > 0
+                    self.writeBlocked = handle <= 0
+                    if handle > 0 {
+                        print("(mg) escape granted alongside direct read: handle \(handle)")
+                    } else {
+                        let hint = self.escapeErrorHint(handle)
+                        print("(mg) escape failed (\(handle)) — read-only mode.")
+                        if self.isValid && self.lastError == nil {
+                            self.lastError = "Read-only: writes blocked. \(hint)"
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        // --- Step 2: Direct read not possible (non-jailbreak or sandbox
+        // fully enforced). Require the sandbox escape before loading.
+        grantingMG = true
+        AppGroupResolver.logDiagnosticsOnce()
+        let handle = consumeGestaltExtension()
+        mgHandle = handle
+        mgGranted = handle > 0
+        grantingMG = false
+
+        switch handle {
+        case -1: print("(wq) failed to access group!")
+        case -2: print("(wq) failed to resolve functions!")
+        case -3: print("(wq) failed to create query!")
+        case -4: print("(wq) failed to create symlink!")
+        case -5: print("(wq) query rejected!")
+        case -6: print("(wq) kernel refused extension issue!")
+        case -255: print("(wq) target doesn't exist!")
+        default: print("(wq) granted mg access! handle: \(handle)")
+        }
+
+        guard handle > 0 else {
             isLoading = false
             isValid = false
-            let escapeHint: String
-            switch mgHandle {
-            case -1:
-                escapeHint = "No accessible App Group container found. Install WorkTweaks through a signer that keeps the App Groups entitlement (AltStore, SideStore, or a paid developer certificate). Run App Group Diagnostics in the Sandbox tab for details."
-            case -2:
-                escapeHint = "containermanagerd symbols missing — the escape is not supported on this OS build. Run App Group Diagnostics in the Sandbox tab."
-            case -3:
-                escapeHint = "containermanagerd query could not be created (code -3). Run App Group Diagnostics in the Sandbox tab."
-            case -4:
-                escapeHint = "Symlink could not be created in the App Group container (code -4). Run App Group Diagnostics in the Sandbox tab."
-            case -5:
-                escapeHint = "containermanagerd rejected the query (code -5). Try a different App Group in the Sandbox tab, or run App Group Diagnostics."
-            case -6:
-                escapeHint = "Kernel refused to issue a sandbox extension token (code -6). The App Group may not match your signing certificate. Run App Group Diagnostics in the Sandbox tab."
-            case -255:
-                escapeHint = "Target path does not exist (code -255). Run App Group Diagnostics in the Sandbox tab."
-            default:
-                escapeHint = "Sandbox extension failed (code \(mgHandle)). Run App Group Diagnostics in the Sandbox tab."
-            }
-            lastError = escapeHint
+            writeBlocked = true
+            lastError = escapeErrorHint(handle)
             refreshSnapshots()
             return
         }
 
-        let gestaltURL = URL(fileURLWithPath: MGPaths.gestalt)
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let fileSize = (try? FileManager.default.attributesOfItem(atPath: gestaltURL.path))?[.size] as? UInt64 ?? 0
-                let loaded = try NSMutableDictionary(contentsOf: gestaltURL, error: ())
-
-                // mond: cache gestalt into a safe place (SavedGestalt.plist)
-                let savedURL = MGPaths.savedGestaltURL
-                if !FileManager.default.fileExists(atPath: savedURL.path) {
-                    try FileManager.default.copyItem(at: gestaltURL, to: savedURL)
-                }
-
-                let savedDict = try NSMutableDictionary(contentsOf: savedURL, error: ())
-                let ogExtra = savedDict["CacheExtra"] as? NSMutableDictionary ?? NSMutableDictionary()
-                let ogArtwork = ogExtra["oPeik/9e8lQWMszEjbPzng"] as? NSMutableDictionary ?? NSMutableDictionary()
-                // The artwork fields are the device's own baseline
-                // for the Dynamic Island subtype. A device whose
-                // cache carries no artwork block (common on older
-                // iOS 16/17 units and on some iPad/iPhone SE
-                // models) has no baseline to compare against, so
-                // the load must not fail there: the subtype then
-                // starts at 0 ("original") and only the fields
-                // the device actually has are compared.
-                let ogSubtype = ogArtwork["ArtworkDeviceSubType"] as? Int
-                if ogSubtype == nil {
-                    print("(mg) this device's MobileGestalt has no ArtworkDeviceSubType — subtype baseline starts at original.")
-                }
-                let ogDeviceName = ogArtwork["ArtworkDeviceProductDescription"] as? String
-
-                let extra = loaded["CacheExtra"] as? NSMutableDictionary ?? NSMutableDictionary()
-                let artwork = extra["oPeik/9e8lQWMszEjbPzng"] as? NSMutableDictionary ?? NSMutableDictionary()
-                let deviceSubtype = artwork["ArtworkDeviceSubType"] as? Int ?? ogSubtype
-                let newSelected: String
-                if let deviceSubtype,
-                   let remembered = GestaltManager.rememberedSubtypeTag(forDeviceValue: deviceSubtype) {
-                    newSelected = remembered
-                } else if let deviceSubtype, let mapped = GestaltManager.stToSelMap[deviceSubtype] {
-                    newSelected = mapped
-                } else {
-                    newSelected = "og"
-                }
-                let newDeviceName = artwork["ArtworkDeviceProductDescription"] as? String ?? ogDeviceName
-                let ogRegionSuffix = ogExtra["zHeENZu+wbg7PUprwNwBWg"] as? String ?? ""
-                let newRegionSuffix = extra["zHeENZu+wbg7PUprwNwBWg"] as? String ?? ogRegionSuffix
-                let ogModelNumber = ogExtra["97JDvERpVwO+GHtthIh7hA"] as? String ?? ""
-                let newModelNumber = extra["97JDvERpVwO+GHtthIh7hA"] as? String ?? ogModelNumber
-                let newProductType: String
-                if let pt = extra["h9jDsbgj7xIVeIQ8S3/X3Q"] as? String, !pt.isEmpty {
-                    newProductType = pt
-                } else {
-                    newProductType = machineName()
-                }
-
-                // WorkTweaks add-on: first successful load also seeds the
-                // Backup tab's original snapshot.
-                let snapshotsDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                    .appendingPathComponent("WorkTweaks/Backups", isDirectory: true)
-                try? FileManager.default.createDirectory(at: snapshotsDir, withIntermediateDirectories: true)
-                let ogSnapshotURL = snapshotsDir.appendingPathComponent("original.plist")
-                if !FileManager.default.fileExists(atPath: ogSnapshotURL.path),
-                   let data = try? Data(contentsOf: gestaltURL) {
-                    try? data.write(to: ogSnapshotURL, options: .atomic)
-                    print("[WorkTweaks] Original backup saved.")
-                }
-
-                DispatchQueue.main.async {
-                    self.dictNow = loaded
-                    self.ogST = ogSubtype ?? 0
-                    self.selectedST = newSelected
-                    self.deviceName = newDeviceName ?? ogDeviceName ?? ""
-                    self.enableDeviceName = newDeviceName != ogDeviceName
-                    self.customRegionSuffix = newRegionSuffix
-                    self.enableCustomRegion = !newRegionSuffix.isEmpty && newRegionSuffix != ogRegionSuffix
-                    self.customModelNumber = newModelNumber
-                    self.enableCustomModel = !newModelNumber.isEmpty && newModelNumber != ogModelNumber
-                    self.productType = newProductType
-                    self.isValid = true
-                    self.isEmpty = fileSize == 0
-                    self.isLoading = false
-                    self.hasLoaded = true
-                    self.lastError = nil
-                    self.clearExtraEditTracking()
-                    self.dictVersion += 1
-                    self.refreshSnapshots()
-                }
+                try self.loadFromURL(gestaltURL)
             } catch {
                 DispatchQueue.main.async {
                     print("(mg) failed to load data: \(error)")
@@ -1210,6 +1188,112 @@ final class GestaltManager: ObservableObject {
                     self.refreshSnapshots()
                 }
             }
+        }
+    }
+
+    /// Human-readable hint for a worse_query return code.
+    private func escapeErrorHint(_ code: Int64) -> String {
+        switch code {
+        case -1:
+            return "No accessible App Group container found. Install WorkTweaks through a signer that keeps the App Groups entitlement (AltStore, SideStore, or a paid developer certificate). Run App Group Diagnostics in the Sandbox tab for details."
+        case -2:
+            return "containermanagerd symbols missing — the escape is not supported on this OS build. Run App Group Diagnostics in the Sandbox tab."
+        case -3:
+            return "containermanagerd query could not be created (code -3). Run App Group Diagnostics in the Sandbox tab."
+        case -4:
+            return "Symlink could not be created in the App Group container (code -4). Run App Group Diagnostics in the Sandbox tab."
+        case -5:
+            return "containermanagerd rejected the query (code -5). Try a different App Group in the Sandbox tab, or run App Group Diagnostics."
+        case -6:
+            return "Kernel refused to issue a sandbox extension token (code -6). The App Group may not match your signing certificate. Run App Group Diagnostics in the Sandbox tab."
+        case -255:
+            return "Target path does not exist (code -255). Run App Group Diagnostics in the Sandbox tab."
+        default:
+            return "Sandbox extension failed (code \(code)). Run App Group Diagnostics in the Sandbox tab."
+        }
+    }
+
+    /// Core load logic: parse gestaltURL plist and update @Published state
+    /// on the main thread. Used by both the direct-read and escape paths.
+    private func loadFromURL(_ gestaltURL: URL) throws {
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: gestaltURL.path))?[.size] as? UInt64 ?? 0
+        let loaded = try NSMutableDictionary(contentsOf: gestaltURL, error: ())
+
+        // mond: cache gestalt into a safe place (SavedGestalt.plist)
+        let savedURL = MGPaths.savedGestaltURL
+        if !FileManager.default.fileExists(atPath: savedURL.path) {
+            try FileManager.default.copyItem(at: gestaltURL, to: savedURL)
+        }
+
+        let savedDict = try NSMutableDictionary(contentsOf: savedURL, error: ())
+        let ogExtra = savedDict["CacheExtra"] as? NSMutableDictionary ?? NSMutableDictionary()
+        let ogArtwork = ogExtra["oPeik/9e8lQWMszEjbPzng"] as? NSMutableDictionary ?? NSMutableDictionary()
+        // The artwork fields are the device's own baseline for the Dynamic
+        // Island subtype. A device whose cache carries no artwork block
+        // (common on older iOS 16/17 units and some iPad/iPhone SE models)
+        // has no baseline to compare against, so the load must not fail
+        // there: the subtype starts at 0 ("original") and only the fields
+        // the device actually has are compared.
+        let ogSubtype = ogArtwork["ArtworkDeviceSubType"] as? Int
+        if ogSubtype == nil {
+            print("(mg) this device's MobileGestalt has no ArtworkDeviceSubType — subtype baseline starts at original.")
+        }
+        let ogDeviceName = ogArtwork["ArtworkDeviceProductDescription"] as? String
+
+        let extra = loaded["CacheExtra"] as? NSMutableDictionary ?? NSMutableDictionary()
+        let artwork = extra["oPeik/9e8lQWMszEjbPzng"] as? NSMutableDictionary ?? NSMutableDictionary()
+        let deviceSubtype = artwork["ArtworkDeviceSubType"] as? Int ?? ogSubtype
+        let newSelected: String
+        if let deviceSubtype,
+           let remembered = GestaltManager.rememberedSubtypeTag(forDeviceValue: deviceSubtype) {
+            newSelected = remembered
+        } else if let deviceSubtype, let mapped = GestaltManager.stToSelMap[deviceSubtype] {
+            newSelected = mapped
+        } else {
+            newSelected = "og"
+        }
+        let newDeviceName = artwork["ArtworkDeviceProductDescription"] as? String ?? ogDeviceName
+        let ogRegionSuffix = ogExtra["zHeENZu+wbg7PUprwNwBWg"] as? String ?? ""
+        let newRegionSuffix = extra["zHeENZu+wbg7PUprwNwBWg"] as? String ?? ogRegionSuffix
+        let ogModelNumber = ogExtra["97JDvERpVwO+GHtthIh7hA"] as? String ?? ""
+        let newModelNumber = extra["97JDvERpVwO+GHtthIh7hA"] as? String ?? ogModelNumber
+        let newProductType: String
+        if let pt = extra["h9jDsbgj7xIVeIQ8S3/X3Q"] as? String, !pt.isEmpty {
+            newProductType = pt
+        } else {
+            newProductType = machineName()
+        }
+
+        // Seed the original snapshot on first successful load.
+        let snapshotsDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("WorkTweaks/Backups", isDirectory: true)
+        try? FileManager.default.createDirectory(at: snapshotsDir, withIntermediateDirectories: true)
+        let ogSnapshotURL = snapshotsDir.appendingPathComponent("original.plist")
+        if !FileManager.default.fileExists(atPath: ogSnapshotURL.path),
+           let data = try? Data(contentsOf: gestaltURL) {
+            try? data.write(to: ogSnapshotURL, options: .atomic)
+            print("[WorkTweaks] Original backup saved.")
+        }
+
+        DispatchQueue.main.async {
+            self.dictNow = loaded
+            self.ogST = ogSubtype ?? 0
+            self.selectedST = newSelected
+            self.deviceName = newDeviceName ?? ogDeviceName ?? ""
+            self.enableDeviceName = newDeviceName != ogDeviceName
+            self.customRegionSuffix = newRegionSuffix
+            self.enableCustomRegion = !newRegionSuffix.isEmpty && newRegionSuffix != ogRegionSuffix
+            self.customModelNumber = newModelNumber
+            self.enableCustomModel = !newModelNumber.isEmpty && newModelNumber != ogModelNumber
+            self.productType = newProductType
+            self.isValid = true
+            self.isEmpty = fileSize == 0
+            self.isLoading = false
+            self.hasLoaded = true
+            self.lastError = nil
+            self.clearExtraEditTracking()
+            self.dictVersion += 1
+            self.refreshSnapshots()
         }
     }
 
@@ -1503,6 +1587,9 @@ final class GestaltManager: ObservableObject {
     // MARK: mg_write (mond, verbatim logic)
 
     func mgWrite(_ data: Data) throws {
+        guard !writeBlocked else {
+            throw MGWriteError.writeBlocked
+        }
         let path = MGPaths.gestalt
 
         // Never overwrite the live cache without a readable copy
