@@ -1,0 +1,132 @@
+WorkTweaks console ready.
+WorkTweaks console log file: /var/mobile/Containers/Data/Application/3F119FF8-C31E-4C6E-A13E-BED55AE43953/Documents/WorkTweaks.log
+[AppGroup] bundle id: cc.forcequit.worse-query
+[AppGroup] application-identifier: ?
+[AppGroup] task groups: NONE (csops — the running process reports no application-groups entitlement)
+[AppGroup] signed groups: NONE - the provisioning profile in this install contains no application-groups entitlement.
+[AppGroup] VERDICT: this install has no embedded.mobileprovision at all (signed on-device, e.g. by Luros/ldid). If csops also reports no application-groups, the sandbox escape cannot work. Install WorkTweaks through a signer that keeps App Groups (e.g. AltStore/SideStore with the same App Group capability, or a paid Apple Developer certificate with the App Groups entitlement).
+[AppGroup] configured: group.cc.forcequit.worse-query
+[AppGroup] candidate count: 7
+[AppGroup] FAIL group.cc.forcequit.worse-query (no container)
+[AppGroup] FAIL group.cc.forcequit.workgestalt (no container)
+[AppGroup] FAIL group.com.fluoxetine.luros (no container)
+[AppGroup] FAIL group.cc.forcequit.worse-query.main (no container)
+[AppGroup] FAIL group.com.rileytestut.AltStore (no container)
+[AppGroup] FAIL group.com.SideStore.SideStore (no container)
+[AppGroup] FAIL group.com.kdt.LiveContainer (no container)
+[AppGroup] VERDICT: no candidate App Group resolved a container. The app was signed without an accessible App Group; the sandbox escape (and therefore MobileGestalt / App Data writes) is blocked.
+[AppGroup] using: group.cc.forcequit.worse-query
+[AppGroup] grant via group.cc.forcequit.worse-query [standard] failed: -1
+[AppGroup] grant via group.cc.forcequit.workgestalt [standard] failed: -1
+[AppGroup] grant via group.com.fluoxetine.luros [standard] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query.main [standard] failed: -1
+[AppGroup] grant via group.com.rileytestut.AltStore [standard] failed: -1
+[AppGroup] grant via group.com.SideStore.SideStore [standard] failed: -1
+[AppGroup] grant via group.com.kdt.LiveContainer [standard] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query [extended] failed: -1
+[AppGroup] grant via group.cc.forcequit.workgestalt [extended] failed: -1
+[AppGroup] grant via group.com.fluoxetine.luros [extended] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query.main [extended] failed: -1
+[AppGroup] grant via group.com.rileytestut.AltStore [extended] failed: -1
+[AppGroup] grant via group.com.SideStore.SideStore [extended] failed: -1
+[AppGroup] grant via group.com.kdt.LiveContainer [extended] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query [legacy] failed: -1
+[AppGroup] grant via group.cc.forcequit.workgestalt [legacy] failed: -1
+[AppGroup] grant via group.com.fluoxetine.luros [legacy] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query.main [legacy] failed: -1
+[AppGroup] grant via group.com.rileytestut.AltStore [legacy] failed: -1
+[AppGroup] grant via group.com.SideStore.SideStore [legacy] failed: -1
+[AppGroup] grant via group.com.kdt.LiveContainer [legacy] failed: -1
+[AppGroup] grant via app-container fallback [standard] failed: -2
+[AppGroup] grant via app-container fallback [extended] failed: -2
+[AppGroup] grant via app-container fallback [legacy] failed: -2
+failed to resolve functions!
+(wq) failed to resolve functions!
+No symbol named 'megaphone.slash' found in system symbol set
+[WTIcon] setAlternateIconName failed (want AppIcon-VN): Error Domain=NSCocoaErrorDomain Code=3072 "The operation was cancelled."
+[WTIcon] retrying icon change in 1s…
+[Update] up to date — running 8.0, latest release is 7.0
+No symbol named 'shield.checkmark' found in system symbol set
+[WTIcon] setAlternateIconName failed (want AppIcon-VN): Error Domain=NSOSStatusErrorDomain Code=-54 "(null)" UserInfo={_LSLine=66, _LSFunction=-[_LSDIconClient setAlternateIconName:forIdentifier:iconsDictionary:reply:]}
+[WTIcon] icon change failed after retry — icon stays primary.
+[AppGroup] grant via group.cc.forcequit.worse-query [standard] failed: -1
+[AppGroup] grant via group.cc.forcequit.workgestalt [standard] failed: -1
+[AppGroup] grant via group.com.fluoxetine.luros [standard] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query.main [standard] failed: -1
+[AppGroup] grant via group.com.rileytestut.AltStore [standard] failed: -1
+[AppGroup] grant via group.com.SideStore.SideStore [standard] failed: -1
+[AppGroup] grant via group.com.kdt.LiveContainer [standard] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query [extended] failed: -1
+[AppGroup] grant via group.cc.forcequit.workgestalt [extended] failed: -1
+[AppGroup] grant via group.com.fluoxetine.luros [extended] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query.main [extended] failed: -1
+[AppGroup] grant via group.com.rileytestut.AltStore [extended] failed: -1
+[AppGroup] grant via group.com.SideStore.SideStore [extended] failed: -1
+[AppGroup] grant via group.com.kdt.LiveContainer [extended] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query [legacy] failed: -1
+[AppGroup] grant via group.cc.forcequit.workgestalt [legacy] failed: -1
+[AppGroup] grant via group.com.fluoxetine.luros [legacy] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query.main [legacy] failed: -1
+[AppGroup] grant via group.com.rileytestut.AltStore [legacy] failed: -1
+[AppGroup] grant via group.com.SideStore.SideStore [legacy] failed: -1
+[AppGroup] grant via group.com.kdt.LiveContainer [legacy] failed: -1
+[AppGroup] grant via app-container fallback [standard] failed: -2
+[AppGroup] grant via app-container fallback [extended] failed: -2
+[AppGroup] grant via app-container fallback [legacy] failed: -2
+failed to resolve functions!
+(wq) failed to resolve functions!
+[AppGroup] grant via group.cc.forcequit.worse-query [standard] failed: -1
+[AppGroup] grant via group.cc.forcequit.workgestalt [standard] failed: -1
+[AppGroup] grant via group.com.fluoxetine.luros [standard] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query.main [standard] failed: -1
+[AppGroup] grant via group.com.rileytestut.AltStore [standard] failed: -1
+[AppGroup] grant via group.com.SideStore.SideStore [standard] failed: -1
+[AppGroup] grant via group.com.kdt.LiveContainer [standard] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query [extended] failed: -1
+[AppGroup] grant via group.cc.forcequit.workgestalt [extended] failed: -1
+[AppGroup] grant via group.com.fluoxetine.luros [extended] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query.main [extended] failed: -1
+[AppGroup] grant via group.com.rileytestut.AltStore [extended] failed: -1
+[AppGroup] grant via group.com.SideStore.SideStore [extended] failed: -1
+[AppGroup] grant via group.com.kdt.LiveContainer [extended] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query [legacy] failed: -1
+[AppGroup] grant via group.cc.forcequit.workgestalt [legacy] failed: -1
+[AppGroup] grant via group.com.fluoxetine.luros [legacy] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query.main [legacy] failed: -1
+[AppGroup] grant via group.com.rileytestut.AltStore [legacy] failed: -1
+[AppGroup] grant via group.com.SideStore.SideStore [legacy] failed: -1
+[AppGroup] grant via group.com.kdt.LiveContainer [legacy] failed: -1
+[AppGroup] grant via app-container fallback [standard] failed: -2
+[AppGroup] grant via app-container fallback [extended] failed: -2
+[AppGroup] grant via app-container fallback [legacy] failed: -2
+failed to resolve functions!
+(wq) failed to resolve functions!
+[AppGroup] grant via group.cc.forcequit.worse-query [standard] failed: -1
+[AppGroup] grant via group.cc.forcequit.workgestalt [standard] failed: -1
+[AppGroup] grant via group.com.fluoxetine.luros [standard] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query.main [standard] failed: -1
+[AppGroup] grant via group.com.rileytestut.AltStore [standard] failed: -1
+[AppGroup] grant via group.com.SideStore.SideStore [standard] failed: -1
+[AppGroup] grant via group.com.kdt.LiveContainer [standard] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query [extended] failed: -1
+[AppGroup] grant via group.cc.forcequit.workgestalt [extended] failed: -1
+[AppGroup] grant via group.com.fluoxetine.luros [extended] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query.main [extended] failed: -1
+[AppGroup] grant via group.com.rileytestut.AltStore [extended] failed: -1
+[AppGroup] grant via group.com.SideStore.SideStore [extended] failed: -1
+[AppGroup] grant via group.com.kdt.LiveContainer [extended] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query [legacy] failed: -1
+[AppGroup] grant via group.cc.forcequit.workgestalt [legacy] failed: -1
+[AppGroup] grant via group.com.fluoxetine.luros [legacy] failed: -1
+[AppGroup] grant via group.cc.forcequit.worse-query.main [legacy] failed: -1
+[AppGroup] grant via group.com.rileytestut.AltStore [legacy] failed: -1
+[AppGroup] grant via group.com.SideStore.SideStore [legacy] failed: -1
+[AppGroup] grant via group.com.kdt.LiveContainer [legacy] failed: -1
+[AppGroup] grant via app-container fallback [standard] failed: -2
+[AppGroup] grant via app-container fallback [extended] failed: -2
+[AppGroup] grant via app-container fallback [legacy] failed: -2
+failed to resolve functions!
+[AppData] scan started for /var/mobile/Containers/Data/Application
+(containers) baseline: 35190736
+(containers) canonicalized scan root: /var/mobile/Containers/Data/Application -> /private/var/mobile/Containers/Data/Application
+(containers) pathleak scan of /private/var/mobile/Containers/Data/Application up to inode 35190736 — this can take a while…
